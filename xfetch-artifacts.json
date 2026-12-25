@@ -1,5 +1,26 @@
 {
   "schema_version": 1,
   "kind": "layer",
-  "artifacts": {}
+  "artifacts": {
+    "aarch64-apple-darwin": {
+      "url": "https://github.com/xfetch-layers/wasm/releases/download/v0.1.0/xfetch-layer-wasm-aarch64-apple-darwin",
+      "sha256": "02e48e3c3be5012677e6cd09908561c0157a354b2e891cf93b5c23e4d65f4412"
+    },
+    "aarch64-unknown-linux-gnu": {
+      "url": "https://github.com/xfetch-layers/wasm/releases/download/v0.1.0/xfetch-layer-wasm-aarch64-unknown-linux-gnu",
+      "sha256": "6a19c7ebe2a6022205976dd268a479f162002191c6fd79955c436008cb6b6eb9"
+    },
+    "x86_64-apple-darwin": {
+      "url": "https://github.com/xfetch-layers/wasm/releases/download/v0.1.0/xfetch-layer-wasm-x86_64-apple-darwin",
+      "sha256": "4b17e0d231f3fa5b8d10d23e5d9f56e697818911d2f80803a9b7d98e3a3d58d7"
+    },
+    "x86_64-pc-windows-msvc": {
+      "url": "https://github.com/xfetch-layers/wasm/releases/download/v0.1.0/xfetch-layer-wasm-x86_64-pc-windows-msvc",
+      "sha256": "05c763bbd3679a2ddd211e93afca12c03071bd57fb9e6b9a13611b032edf5078"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "url": "https://github.com/xfetch-layers/wasm/releases/download/v0.1.0/xfetch-layer-wasm-x86_64-unknown-linux-gnu",
+      "sha256": "867a331424b6a267d9a978c1aaad0d7b4522d6d0ff400d11ff704a58d4ec5ce0"
+    }
+  }
 }
