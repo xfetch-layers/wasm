@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "catalog_version": "0.1.0",
+  "entries": [
+    {
+      "name": "wasm",
+      "description": "WebAssembly guest runtime and tooling for xfetch",
+      "version": "0.1.0",
+      "kind": "layer",
+      "runtime": "native",
+      "path": ".",
+      "install": "wasm",
+      "sdk_version": "0.3.3",
+      "min_xfetch_version": "1.0.7"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "manifest_version": 1,
+  "name": "wasm",
+  "version": "0.1.0",
+  "description": "WebAssembly guest runtime and tooling for xfetch",
+  "kind": "layer",
+  "runtime": "native",
+  "entry": "run",
+  "sdk_version": "0.3.3",
+  "min_xfetch_version": "1.0.7",
+  "limits": {
+    "timeout_ms": 30000,
+    "memory_mb": 64,
+    "output_kb": 128,
+    "host_call_kb": 64
+  },
+  "guest_runtime": {
+    "id": "wasm",
+    "protocol": 1,
+    "extensions": ["wasm"],
+    "magic_hex": "0061736d"
+  }
+}

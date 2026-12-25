@@ -1,0 +1,214 @@
+name: Native artifacts
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'xfetch-layer.json'
+      - 'index.json'
+      - 'src/**'
+      - 'tests/**'
+      - 'wit/**'
+      - 'scripts/**'
+      - '.github/workflows/native-artifacts.yml'
+
+concurrency:
+  group: native-artifacts-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BUILD_SHA: ${{ github.sha }}
+
+jobs:
+  test:
+    name: Test layer
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Run local CI
+        run: bash scripts/ci.sh
+
+  plan:
+    name: Plan layer artifacts
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      addons: ${{ steps.plan.outputs.addons }}
+      builds: ${{ steps.plan.outputs.builds }}
+      has_addons: ${{ steps.plan.outputs.has_addons }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan layer artifacts
+        id: plan
+        env:
+          REPO_DIR: ${{ github.workspace }}
+          REPO_SLUG: ${{ github.repository }}
+        run: bash scripts/native-artifacts.sh plan
+
+  release:
+    name: Ensure GitHub release
+    needs: [test, plan]
+    if: needs.plan.outputs.has_addons == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Create tag and draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_DIR: ${{ github.workspace }}
+          REPO_SLUG: ${{ github.repository }}
+          ADDONS_JSON: ${{ needs.plan.outputs.addons }}
+        run: |
+          export ADDON_NAME="$(jq -r '.[0].name' <<<"$ADDONS_JSON")"
+          export ADDON_VERSION="$(jq -r '.[0].version' <<<"$ADDONS_JSON")"
+          export ADDON_TAG="$(jq -r '.[0].tag' <<<"$ADDONS_JSON")"
+          bash scripts/native-artifacts.sh release
+
+  build:
+    name: ${{ matrix.build.name }} (${{ matrix.build.triple }})
+    needs: [plan, release]
+    if: needs.plan.outputs.has_addons == 'true'
+    runs-on: ${{ matrix.build.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        build: ${{ fromJSON(needs.plan.outputs.builds) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare asset
+        id: prepare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_DIR: ${{ github.workspace }}
+          REPO_SLUG: ${{ github.repository }}
+          ADDON_TAG: ${{ matrix.build.tag }}
+          TRIPLE: ${{ matrix.build.triple }}
+          ASSET: ${{ matrix.build.asset }}
+        run: bash scripts/native-artifacts.sh prepare
+
+      - name: Install Rust
+        if: steps.prepare.outputs.needs_build == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.build.rust_targets }}
+
+      - name: Cache cargo
+        if: steps.prepare.outputs.needs_build == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: native-${{ runner.os }}-${{ runner.arch }}-${{ github.repository }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            native-${{ runner.os }}-${{ runner.arch }}-${{ github.repository }}-
+
+      - name: Build binary
+        if: steps.prepare.outputs.needs_build == 'true'
+        shell: bash
+        env:
+          REPO_DIR: ${{ github.workspace }}
+          REPO_SLUG: ${{ github.repository }}
+          ADDON_NAME: ${{ matrix.build.name }}
+          CRATE: ${{ matrix.build.crate }}
+          BINARY: ${{ matrix.build.binary }}
+          TRIPLE: ${{ matrix.build.triple }}
+          EXT: ${{ matrix.build.ext }}
+          TARGET: ${{ matrix.build.cargo_target }}
+          ASSET: ${{ matrix.build.asset }}
+        run: bash scripts/native-artifacts.sh build
+
+      - name: Publish asset
+        if: steps.prepare.outputs.needs_build == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_DIR: ${{ github.workspace }}
+          REPO_SLUG: ${{ github.repository }}
+          ADDON_NAME: ${{ matrix.build.name }}
+          ADDON_TAG: ${{ matrix.build.tag }}
+          ASSET: ${{ matrix.build.asset }}
+        run: bash scripts/native-artifacts.sh publish
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: sha-${{ matrix.build.asset }}
+          path: ${{ runner.temp }}/native-artifacts/shas/${{ matrix.build.asset }}.sha
+          if-no-files-found: error
+
+  finalize:
+    name: Verify and update artifact sidecar
+    needs: [plan, release, build]
+    if: always() && needs.plan.result == 'success' && needs.release.result == 'success' && needs.build.result == 'success' && needs.plan.outputs.has_addons == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      updated: ${{ steps.finalize.outputs.updated }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: sha-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/native-artifacts/shas
+
+      - name: Finalize, verify and publish release
+        id: finalize
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_DIR: ${{ github.workspace }}
+          REPO_SLUG: ${{ github.repository }}
+          TARGET_BRANCH: main
+          ADDONS_JSON: ${{ needs.plan.outputs.addons }}
+        run: bash scripts/native-artifacts.sh finalize
