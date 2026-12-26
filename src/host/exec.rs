@@ -1,7 +1,8 @@
 //! Process execution host operation.
 //!
 //! Only programs matched by the `exec.allow` manifest patterns can run, the
-//! environment is cleared and repopulated exclusively from the allowlist, and
+//! environment is cleared and repopulated from the allowlist (on Windows the
+//! few system variables required by `CreateProcess` are always seeded), and
 //! argv is passed verbatim (no shell is involved at any point). Reuses the
 //! shared subprocess machinery so timeouts kill the whole process tree, same
 //! as native plugins.
@@ -74,20 +75,31 @@ pub fn run(args: &Value, ctx: &HostContext) -> HostCallResult {
 }
 
 /// Builds the environment passed to the child: only names present in the
-/// manifest `exec.env` allowlist survive.
+/// manifest `exec.env` allowlist survive. On Windows a few system variables
+/// required by `CreateProcess` and common tools are always seeded from the
+/// parent unless the guest supplied their own value.
 fn parse_env(args: &Value, ctx: &HostContext) -> Vec<(String, String)> {
-    let Some(map) = args.get("env").and_then(Value::as_object) else {
-        return Vec::new();
-    };
-
-    map.iter()
-        .filter(|(name, _)| ctx.policy.exec_env_allowed(name))
-        .filter_map(|(name, value)| {
-            value
-                .as_str()
-                .map(|value| (name.clone(), value.to_string()))
-        })
-        .collect()
+    let mut env: Vec<(String, String)> = Vec::new();
+    if let Some(map) = args.get("env").and_then(Value::as_object) {
+        for (name, value) in map {
+            if !ctx.policy.exec_env_allowed(name) {
+                continue;
+            }
+            if let Some(value) = value.as_str() {
+                env.push((name.clone(), value.to_string()));
+            }
+        }
+    }
+    #[cfg(windows)]
+    for name in ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "OS"] {
+        let already = env
+            .iter()
+            .any(|(existing, _)| existing.eq_ignore_ascii_case(name));
+        if !already && let Some(value) = std::env::var_os(name) {
+            env.push((name.to_string(), value.to_string_lossy().into_owned()));
+        }
+    }
+    env
 }
 
 /// Distinguishes a deadline hit from a spawn failure.

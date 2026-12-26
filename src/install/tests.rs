@@ -30,6 +30,21 @@ fn name_from_url_strips_extension_and_query() {
     );
 }
 
+// Name from Windows paths and uppercase extension.
+#[cfg(windows)]
+#[test]
+fn name_from_windows_path() {
+    assert_eq!(
+        name_from_path(r"C:\work\guests\xfetch-plugin-bar.wasm"),
+        Some("xfetch-plugin-bar".to_string())
+    );
+    assert_eq!(
+        name_from_path(r"\\?\C:\work\guests\foo.WASM"),
+        Some("foo".to_string())
+    );
+    assert_eq!(name_from_path(r"C:\work\.wasm"), None);
+}
+
 // Plan detects artifact url.
 #[test]
 fn plan_detects_artifact_url() {

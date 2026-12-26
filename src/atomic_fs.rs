@@ -24,12 +24,28 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Copies `source` over `dest` atomically, preserving its permission bits.
 pub fn copy_atomic(source: &Path, dest: &Path) -> io::Result<()> {
     let temp = temp_path(dest);
+    #[cfg(windows)]
+    let source_readonly = fs::metadata(source)
+        .map(|meta| meta.permissions().readonly())
+        .unwrap_or(false);
     let result = (|| {
         fs::copy(source, &temp)?;
+        // On Windows `fs::copy` copies the read-only attribute; clear it on
+        // the staged copy so FlushFileBuffers (which needs write access) and
+        // the rename work for read-only sources too.
+        #[cfg(windows)]
+        if source_readonly {
+            set_readonly(&temp, false);
+        }
         // fs::copy does not flush; sync before renaming so a power loss never
         // exposes a partially written file at the final path.
         sync_temp(&temp)?;
-        fs::rename(&temp, dest)
+        replace_file(&temp, dest)?;
+        #[cfg(windows)]
+        if source_readonly {
+            set_readonly(dest, true);
+        }
+        Ok(())
     })();
 
     if result.is_err() {
@@ -39,9 +55,8 @@ pub fn copy_atomic(source: &Path, dest: &Path) -> io::Result<()> {
 }
 
 /// Flushes the staged temporary to disk. On Windows `FlushFileBuffers`
-/// requires a handle with write access, so the read-only handle used on Unix
-/// (`fs::copy` can leave the temporary read-only) fails with `Access Denied`
-/// and every install would abort. Unix keeps its read-only handle.
+/// requires a handle with write access, so the read-only attribute is cleared
+/// before opening it; Unix keeps its read-only handle.
 fn sync_temp(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
@@ -60,13 +75,52 @@ pub fn write_atomic(dest: &Path, contents: &[u8]) -> io::Result<()> {
         let mut file = fs::File::create(&temp)?;
         file.write_all(contents)?;
         file.sync_all()?;
-        fs::rename(&temp, dest)
+        replace_file(&temp, dest)
     })();
 
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Moves `temp` over `dest`. On Windows a read-only destination is cleared
+/// first (MoveFileEx fails with access denied otherwise) and transient
+/// sharing violations (antivirus scanners, indexing) are retried briefly.
+fn replace_file(temp: &Path, dest: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        if dest.exists() {
+            set_readonly(dest, false);
+        }
+        let mut last_error = None;
+        for attempt in 0..5u64 {
+            match fs::rename(temp, dest) {
+                Ok(()) => return Ok(()),
+                Err(err) if err.kind() == io::ErrorKind::PermissionDenied && attempt < 4 => {
+                    last_error = Some(err);
+                    std::thread::sleep(std::time::Duration::from_millis(20 * (attempt + 1)));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| io::Error::other("failed to replace file")))
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(temp, dest)
+    }
+}
+
+#[cfg(windows)]
+fn set_readonly(path: &Path, readonly: bool) {
+    if let Ok(meta) = fs::metadata(path) {
+        let mut permissions = meta.permissions();
+        if permissions.readonly() != readonly {
+            permissions.set_readonly(readonly);
+            let _ = fs::set_permissions(path, permissions);
+        }
+    }
 }
 
 /// Builds the hidden temporary path used for `dest`.

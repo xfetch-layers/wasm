@@ -1,5 +1,33 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Windows support:
+  - `exec.allow` matching is case-insensitive and ignores `.exe`, `.cmd`,
+    `.bat` and `.com` suffixes, so `git` allows `git.exe` and full Windows
+    paths; `exec.env` and `env` allowlist names compare case-insensitively.
+  - Host `exec` always seeds the Windows system variables required by
+    `CreateProcess` (`SystemRoot`, `SystemDrive`, `ComSpec`, `PATHEXT`, `OS`)
+    unless the guest supplies them.
+  - Filesystem preopens normalize guest paths to POSIX-style paths on Windows,
+    accept `~\`, remap a missing `~/.config/xfetch` to `%APPDATA%\xfetch`,
+    and create missing host directories for read-write mounts.
+  - `atomic_fs` clears the read-only attribute on staged copies before
+    flushing and on existing destinations before replacing, retrying briefly
+    on sharing violations.
+  - `taskkill` resolves from `%SystemRoot%\System32` and runs without a console
+    window; environment forwarding uses `vars_os()` so non-Unicode Windows
+    entries cannot panic.
+  - `name_from_path` handles Windows separators, drive prefixes, `\\?\`
+    extended paths and case-insensitive `.wasm` suffixes.
+  - The vendored WIT drift test normalizes line endings and `.gitattributes`
+    keeps WIT, scripts and sources LF on Windows; CI adds a `windows-latest`
+    job.
+- The engine cache fallback keeps epoch interruption enabled, so guest
+  timeouts still apply when the wasmtime cache cannot be configured.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

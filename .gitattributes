@@ -1,0 +1,15 @@
+# Always check out LF so scripts, WIT and Rust sources behave the same on
+# Windows, macOS and Linux (no CRLF in `xfetch wasm wit` or CI scripts).
+* text=auto eol=lf
+
+*.rs linguist-language=Rust text
+*.toml linguist-language=TOML text
+*.json linguist-language=JSON text
+*.jsonc linguist-language=JSONC text
+Cargo.lock linguist-language=TOML text
+*.sh linguist-language=Shell text eol=lf
+*.wit linguist-language=WebAssembly-Interface-Type text eol=lf
+*.md linguist-language=Markdown text
+*.yml linguist-language=YAML text
+*.yaml linguist-language=YAML text
+*.ps1 linguist-language=PowerShell text

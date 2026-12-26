@@ -413,23 +413,47 @@ xfetch extension install ./extensions/wasm-night-mode</code></pre>
 
 <p>
   Compiled native code is cached under the platform cache directory
-  (<code>~/.cache/xfetch/wasmtime</code> on Linux), keyed by the wasmtime
-  version and the module hash. The first run of an artifact pays compilation;
-  later runs reuse the cache. Set <code>WASMTIME_CACHE_DISABLE=1</code> to
-  bypass it when debugging.
+  (<code>~/.cache/xfetch/wasmtime</code> on Linux,
+  <code>%LOCALAPPDATA%\xfetch\wasmtime</code> on Windows), keyed by the
+  wasmtime version and the module hash. The first run of an artifact pays
+  compilation; later runs reuse the cache. Set
+  <code>WASMTIME_CACHE_DISABLE=1</code> to bypass it when debugging.
 </p>
 
-<h2>Building xfetch Without Wasm</h2>
+<h2>Windows Notes</h2>
+
+<ul>
+  <li><code>exec.allow</code> entries match case-insensitively and ignore a
+  trailing <code>.exe</code>, <code>.cmd</code>, <code>.bat</code> or
+  <code>.com</code>, so <code>"git"</code> allows <code>git.exe</code> and
+  <code>C:\Program Files\Git\cmd\git.exe</code>. <code>exec.env</code> and
+  <code>env</code> names also compare case-insensitively.</li>
+  <li>Host <code>exec</code> always seeds <code>SystemRoot</code>,
+  <code>SystemDrive</code>, <code>ComSpec</code>, <code>PATHEXT</code> and
+  <code>OS</code> from the parent process when the guest did not supply them;
+  every other variable still requires <code>exec.env</code>. Batch files
+  (<code>.cmd</code>/<code>.bat</code>) need an allowlisted
+  <code>cmd.exe /c</code>.</li>
+  <li>WASI guest paths are POSIX-style on every host. Prefer explicit mounts
+  such as <code>{"host": "C:\\data", "guest": "/data"}</code>; implicit string
+  entries are exposed as <code>/C:/data</code>. A missing
+  <code>~/.config/xfetch</code> maps to <code>%APPDATA%\xfetch</code>, and
+  missing read-write host directories are created before mounting.</li>
+  <li>The layer binary is a regular Windows executable
+  (<code>xfetch-layer-wasm.exe</code>) with its <code>xfetch-layer-wasm.json</code>
+  sidecar; installing a downloaded release asset also copies a sibling
+  <code>xfetch-layer.json</code> as that sidecar.</li>
+</ul>
+
+<h2>Layer Installation</h2>
 
 <p>
-  The runtime is behind the <code>wasm</code> feature, enabled by default:
-</p>
-
-<pre><code class="language-bash">cargo build --no-default-features   # smaller binary, no wasm runtime</code></pre>
-
-<p>
-  Such a binary still detects wasm artifacts and reports a clear error instead
-  of trying to execute them as native processes.
+  The runtime is no longer compiled into the xfetch core binary. It ships as
+  the external <code>wasm</code> layer: install it with
+  <code>xfetch install wasm</code> (or <code>xfetch layer install wasm</code>).
+  The core keeps only the generic <code>src/addons/runtime/</code> seam and
+  rejects guest artifacts with an actionable error when no runtime layer is
+  installed.
 </p>
 
 <h2>Examples</h2>

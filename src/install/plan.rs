@@ -72,10 +72,37 @@ pub fn plan(dir: &Path, label: &str, name: &str) -> Result<SourceAction, String>
 }
 
 /// Derives a guest name from a URL or file path (`foo.wasm` -> `foo`).
+#[cfg(not(windows))]
 pub fn name_from_path(path: &str) -> Option<String> {
     let trimmed = path.split(['?', '#']).next().unwrap_or(path);
     let file = trimmed.rsplit('/').next()?;
     let stem = file.strip_suffix(".wasm").unwrap_or(file);
+    if stem.is_empty() {
+        None
+    } else {
+        Some(stem.to_string())
+    }
+}
+
+/// Derives a guest name from a URL or file path (`foo.wasm` -> `foo`).
+///
+/// Windows variant: splits on URL and Windows path separators, drops a drive
+/// prefix, strip the `\\?\` extended-path prefix (whose `?` must not be
+/// treated as a URL query) and strips a case-insensitive `.wasm` suffix.
+#[cfg(windows)]
+pub fn name_from_path(path: &str) -> Option<String> {
+    let trimmed = if path.starts_with("http://") || path.starts_with("https://") {
+        path.split(['?', '#']).next().unwrap_or(path)
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(path)
+    };
+    let file = trimmed.rsplit(['/', '\\']).next()?;
+    let file = file.rsplit(':').next().unwrap_or(file);
+    let stem = if file.to_ascii_lowercase().ends_with(".wasm") {
+        &file[..file.len() - 5]
+    } else {
+        file
+    };
     if stem.is_empty() {
         None
     } else {

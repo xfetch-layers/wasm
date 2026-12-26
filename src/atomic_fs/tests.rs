@@ -79,6 +79,33 @@ fn copy_atomic_failure_keeps_the_destination() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// Windows copies over read-only sources and replaces read-only destinations.
+#[cfg(windows)]
+#[test]
+fn windows_replaces_read_only_source_and_destination() {
+    let dir = scratch("readonly");
+    let source = dir.join("source");
+    let dest = dir.join("artifact.wasm");
+    fs::write(&source, b"wasm").expect("source");
+    fs::write(&dest, b"old").expect("seed");
+    let mut permissions = fs::metadata(&source).expect("meta").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&source, permissions).expect("readonly source");
+    let mut permissions = fs::metadata(&dest).expect("meta").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&dest, permissions).expect("readonly dest");
+
+    copy_atomic(&source, &dest).expect("copy over read-only");
+    assert_eq!(fs::read(&dest).expect("read"), b"wasm");
+
+    let mut permissions = fs::metadata(&dest).expect("meta").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&dest, permissions).expect("readonly dest");
+    write_atomic(&dest, b"new").expect("write over read-only");
+    assert_eq!(fs::read(&dest).expect("read"), b"new");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // Write atomic failure in a missing directory is clean.
 #[test]
 fn write_atomic_failure_in_a_missing_directory_is_clean() {

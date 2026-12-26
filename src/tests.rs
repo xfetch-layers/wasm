@@ -14,8 +14,12 @@ fn vendored_wit_matches_the_api_repository() {
     }
 
     let canonical = std::fs::read_to_string(&canonical_path).expect("read canonical WIT");
+    // Compare normalized line endings: Windows checkouts may still carry
+    // CRLF when git core.autocrlf is enabled, which is not content drift.
+    let canonical = canonical.replace("\r\n", "\n");
+    let vendored = WIT.replace("\r\n", "\n");
     assert_eq!(
-        WIT, canonical,
+        vendored, canonical,
         "wit/xfetch-runtime.wit drifted from api/wit/xfetch-runtime.wit; run `cp` to sync"
     );
 }

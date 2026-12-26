@@ -53,3 +53,25 @@ fn allowlisted_program_returns_output() {
         .unwrap_or_default();
     assert_eq!(String::from_utf8_lossy(&stdout).trim(), "hello");
 }
+
+/// Windows allows `cmd.exe` for an allowlist entry written as `cmd`, and
+/// seeds SystemRoot so child programs can resolve system paths.
+#[cfg(windows)]
+#[test]
+fn windows_exe_allowlist_and_system_env() {
+    let ctx = context(r#"{ "capabilities": { "exec": { "allow": ["cmd"] } } }"#);
+    let value = run(
+        &json!({ "program": "cmd.exe", "args": ["/c", "echo", "%SystemRoot%"] }),
+        &ctx,
+    )
+    .expect("run");
+    assert_eq!(value["code"], 0);
+    let stdout = crate::host::parse_bytes(&value, "stdout_base64")
+        .expect("decode")
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&stdout);
+    assert!(
+        text.to_ascii_lowercase().contains(r"c:\windows"),
+        "expected SystemRoot, got: {text}"
+    );
+}

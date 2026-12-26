@@ -55,3 +55,32 @@ fn string_fs_entry_mounts_read_only_at_host_path() {
     assert_eq!(policy.fs_mounts()[0].guest, "/tmp");
     assert_eq!(policy.fs_mounts()[0].mode, FsMode::Ro);
 }
+
+// Windows exec/env allowlists tolerate .exe suffixes and case differences,
+// and guest mount paths never leak backslashes.
+#[cfg(windows)]
+#[test]
+fn windows_exec_env_and_mount_normalization() {
+    let json = r#"{ "capabilities": {
+        "exec": { "allow": ["git", "cmd.exe"], "env": ["PATH"] },
+        "env": ["LANG"],
+        "fs": [{ "host": "C:\\data", "guest": "\\data", "mode": "ro" }]
+    } }"#;
+    let manifest: Manifest = serde_json::from_str(json).expect("parse");
+    let policy = Policy::from_manifest(&manifest);
+    assert!(policy.exec_allowed("git"));
+    assert!(policy.exec_allowed("git.exe"));
+    assert!(policy.exec_allowed(r"C:\Program Files\Git\cmd\GIT.EXE"));
+    assert!(policy.exec_allowed("cmd"));
+    assert!(!policy.exec_allowed("gitk.exe"));
+    assert!(policy.exec_env_allowed("Path"));
+    assert!(policy.exec_env_allowed("PATH"));
+    assert!(policy.env_allowed("lang"));
+    assert_eq!(policy.fs_mounts()[0].guest, "/data");
+
+    let implicit = Policy::from_manifest(
+        &serde_json::from_str::<Manifest>(r#"{ "capabilities": { "fs": ["C:\\data"] } }"#)
+            .expect("parse"),
+    );
+    assert_eq!(implicit.fs_mounts()[0].guest, "/C:/data");
+}

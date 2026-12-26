@@ -22,11 +22,19 @@ pub(super) fn build_wasi(
         builder.args(&[ctx.name.as_str()]);
     }
 
-    for (name, value) in std::env::vars().filter(|(name, _)| ctx.policy.env_allowed(name)) {
-        builder.env(name, value);
+    for (name, value) in std::env::vars_os() {
+        let name = name.to_string_lossy().into_owned();
+        if ctx.policy.env_allowed(&name) {
+            builder.env(name, value.to_string_lossy());
+        }
     }
 
     for mount in ctx.policy.fs_mounts() {
+        // Windows only: create missing read-write hosts for the APPDATA remap.
+        #[cfg(windows)]
+        if mount.mode == FsMode::Rw {
+            let _ = std::fs::create_dir_all(&mount.host);
+        }
         builder
             .preopened_dir(&mount.host, &mount.guest, mount_perms(mount))
             .map_err(|err| {

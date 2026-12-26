@@ -7,9 +7,10 @@
 //! deadline into a tick count and traps when the epoch catches up, which is
 //! how wall-clock timeouts interrupt runaway guests deterministically.
 //!
-//! Native code is cached by wasmtime under `~/.cache/xfetch/wasmtime`
-//! (platform cache dir), keyed by the wasmtime version and the module hash, so
-//! repeated xfetch runs pay compilation only once.
+//! Native code is cached by wasmtime under the platform cache directory
+//! (`~/.cache/xfetch/wasmtime` on Unix, `%LOCALAPPDATA%\xfetch\wasmtime` on
+//! Windows), keyed by the wasmtime version and the module hash, so repeated
+//! xfetch runs pay compilation only once.
 
 use std::sync::OnceLock;
 use std::thread;
@@ -50,9 +51,16 @@ fn build_engine() -> Engine {
         config.cache(Some(cache));
     }
 
-    Engine::new(&config).unwrap_or_else(|_| {
-        Engine::new(&Config::new()).expect("wasmtime engine initialization must succeed")
-    })
+    match Engine::new(&config) {
+        Ok(engine) => engine,
+        Err(_) => {
+            // Keep epoch interruption enabled even when the cache cannot be
+            // configured, otherwise guest timeouts would silently disappear.
+            let mut fallback = Config::new();
+            fallback.epoch_interruption(true);
+            Engine::new(&fallback).expect("wasmtime engine initialization must succeed")
+        }
+    }
 }
 
 /// Opens the wasmtime cache under the xfetch cache directory.

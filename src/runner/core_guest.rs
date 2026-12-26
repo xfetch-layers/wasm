@@ -123,6 +123,13 @@ fn build_wasi(
     }
 
     for mount in ctx.policy.fs_mounts() {
+        // Only Windows auto-creates missing read-write mount hosts (for the
+        // `%APPDATA%\xfetch` remap); Unix platforms keep requiring the host
+        // directory to exist.
+        #[cfg(windows)]
+        if mount.mode == FsMode::Rw {
+            let _ = std::fs::create_dir_all(&mount.host);
+        }
         builder
             .preopened_dir(&mount.host, &mount.guest, mount_perms(mount))
             .map_err(|err| {
@@ -146,10 +153,18 @@ fn mount_perms(mount: &FsMount) -> FsPerms {
     }
 }
 
-/// Environment variables forwarded from the parent process.
+/// Environment variables forwarded from the parent process. Uses `vars_os`
+/// with lossy conversion so non-Unicode Windows environment entries never
+/// panic when `env: ["*"]` is allowed.
 fn allowed_env(ctx: &HostContext) -> Vec<(String, String)> {
-    std::env::vars()
-        .filter(|(name, _)| ctx.policy.env_allowed(name))
+    std::env::vars_os()
+        .filter_map(|(name, value)| {
+            let name = name.to_string_lossy().into_owned();
+            if !ctx.policy.env_allowed(&name) {
+                return None;
+            }
+            Some((name, value.to_string_lossy().into_owned()))
+        })
         .collect()
 }
 

@@ -67,29 +67,32 @@ impl Policy {
     /// True when the program name matches an `exec.allow` pattern.
     ///
     /// Matching is done against the file name so `curl` allows `/usr/bin/curl`
-    /// while `../evil` still has to match explicitly.
+    /// while `../evil` still has to match explicitly. On Windows the match is
+    /// case-insensitive and ignores a trailing `.exe`, `.cmd`, `.bat` or
+    /// `.com`, so `git` allows `git.exe` and `C:\Program Files\Git\cmd\git.exe`.
     pub fn exec_allowed(&self, program: &str) -> bool {
         let name = PathBuf::from(program)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| program.to_string());
+        let name = normalize_exec_name(&name);
         self.exec_allow
             .iter()
-            .any(|pattern| glob_match(pattern, &name))
+            .any(|pattern| glob_match(&normalize_exec_name(pattern), &name))
     }
 
     /// True when a child-process environment variable may be forwarded.
     pub fn exec_env_allowed(&self, name: &str) -> bool {
         self.exec_env
             .iter()
-            .any(|pattern| pattern == "*" || pattern == name)
+            .any(|pattern| env_name_matches(pattern, name))
     }
 
     /// True when a WASI environment variable may be exposed to the guest.
     pub fn env_allowed(&self, name: &str) -> bool {
         self.env
             .iter()
-            .any(|pattern| pattern == "*" || pattern == name)
+            .any(|pattern| env_name_matches(pattern, name))
     }
 
     /// Resolved filesystem preopens.
@@ -98,13 +101,39 @@ impl Policy {
     }
 }
 
+#[cfg(windows)]
+fn normalize_exec_name(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    for suffix in [".exe", ".cmd", ".bat", ".com"] {
+        if let Some(stripped) = lower.strip_suffix(suffix) {
+            return stripped.to_string();
+        }
+    }
+    lower
+}
+
+#[cfg(not(windows))]
+fn normalize_exec_name(name: &str) -> String {
+    name.to_string()
+}
+
+#[cfg(windows)]
+fn env_name_matches(pattern: &str, name: &str) -> bool {
+    pattern == "*" || pattern.eq_ignore_ascii_case(name)
+}
+
+#[cfg(not(windows))]
+fn env_name_matches(pattern: &str, name: &str) -> bool {
+    pattern == "*" || pattern == name
+}
+
 /// Expands an `FsEntry` into an `FsMount`. Missing homes and empty paths are
 /// dropped rather than producing a broken preopen.
 fn resolve_mount(entry: &FsEntry) -> Option<FsMount> {
     match entry {
         FsEntry::Path(path) => {
             let host = expand_tilde(path)?;
-            let guest = host.to_string_lossy().into_owned();
+            let guest = guest_path_from_host(&host);
             Some(FsMount {
                 host,
                 guest,
@@ -117,24 +146,97 @@ fn resolve_mount(entry: &FsEntry) -> Option<FsMount> {
             }
             Some(FsMount {
                 host: expand_tilde(host)?,
-                guest: guest.clone(),
+                guest: normalize_guest_path(guest),
                 mode: *mode,
             })
         }
     }
 }
 
-/// Expands a leading `~` using the user's home directory.
+/// WASI guest paths are POSIX-like on every host: an implicit mount derived
+/// from a Windows host path (`C:\data`) becomes `/C:/data` instead of leaking
+/// backslashes and a drive colon into the guest namespace.
+fn guest_path_from_host(host: &std::path::Path) -> String {
+    #[cfg(windows)]
+    {
+        let raw = host.to_string_lossy();
+        let raw = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        let replaced = raw.replace('\\', "/");
+        if replaced.starts_with('/') {
+            replaced
+        } else {
+            format!("/{replaced}")
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        host.to_string_lossy().into_owned()
+    }
+}
+
+#[cfg(windows)]
+fn normalize_guest_path(guest: &str) -> String {
+    let normalized = guest.replace('\\', "/");
+    if normalized.starts_with('/') {
+        normalized
+    } else {
+        format!("/{normalized}")
+    }
+}
+
+#[cfg(not(windows))]
+fn normalize_guest_path(guest: &str) -> String {
+    guest.to_string()
+}
+
+/// Expands a leading `~` using the user's home directory. On Windows both `/`
+/// and `\` separators are accepted after `~` so manifests can write `~\dir`.
 pub fn expand_tilde(path: &str) -> Option<PathBuf> {
     if path == "~" {
         return dirs::home_dir();
     }
-    if let Some(rest) = path.strip_prefix("~/")
+    #[cfg(windows)]
+    let rest = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"));
+    #[cfg(not(windows))]
+    let rest = path.strip_prefix("~/");
+    if let Some(rest) = rest
         && let Some(home) = dirs::home_dir()
     {
-        return Some(home.join(rest));
+        #[cfg(windows)]
+        {
+            return Some(expand_windows_home(&home, rest));
+        }
+        #[cfg(not(windows))]
+        {
+            return Some(home.join(rest));
+        }
     }
     Some(PathBuf::from(path))
+}
+
+/// On Windows xfetch stores its configuration under `%APPDATA%\xfetch`, not
+/// the XDG `~/.config/xfetch` path that cross-platform manifests reference.
+/// When the XDG directory does not exist, remap `~/.config/xfetch[/...]` to
+/// `%APPDATA%\xfetch[/...]` so config addons work on a fresh Windows install.
+#[cfg(windows)]
+fn expand_windows_home(home: &std::path::Path, rest: &str) -> PathBuf {
+    let normalized = rest.replace('\\', "/");
+    if let Some(after) = normalized.strip_prefix(".config/xfetch") {
+        let xdg = home.join(rest);
+        if xdg.exists() {
+            return xdg;
+        }
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
+            let base = PathBuf::from(appdata).join("xfetch");
+            let suffix = after.trim_start_matches('/');
+            return if suffix.is_empty() {
+                base
+            } else {
+                base.join(suffix)
+            };
+        }
+    }
+    home.join(rest)
 }
 
 /// Minimal glob matcher supporting `*` (any sequence) and `?` (one character).
