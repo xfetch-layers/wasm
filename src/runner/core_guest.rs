@@ -123,13 +123,7 @@ fn build_wasi(
     }
 
     for mount in ctx.policy.fs_mounts() {
-        // Only Windows auto-creates missing read-write mount hosts (for the
-        // `%APPDATA%\xfetch` remap); Unix platforms keep requiring the host
-        // directory to exist.
-        #[cfg(windows)]
-        if mount.mode == FsMode::Rw {
-            let _ = std::fs::create_dir_all(&mount.host);
-        }
+        crate::platform::fs::prepare_mount_host(mount);
         builder
             .preopened_dir(&mount.host, &mount.guest, mount_perms(mount))
             .map_err(|err| {

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Platform-specific implementations (atomic replacement, path/name/exec/mount rules, process helpers, Windows environment seeding) moved under `src/platform/` behind target-agnostic facades; behavior and public API are unchanged.
+
 ### Fixed
 
 - Windows support:

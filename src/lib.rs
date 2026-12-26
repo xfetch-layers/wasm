@@ -25,6 +25,7 @@ pub mod install;
 pub mod layer;
 pub mod manifest;
 pub mod net;
+mod platform;
 pub mod policy;
 pub mod prebuilt;
 pub mod provider;

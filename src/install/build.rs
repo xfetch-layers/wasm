@@ -1,6 +1,5 @@
 use std::io::{IsTerminal, Write};
 use std::path::Path;
-use std::process::Command;
 use std::sync::Mutex;
 
 static PROMPT_LOCK: Mutex<()> = Mutex::new(());
@@ -63,19 +62,7 @@ pub fn run_build(dir: &Path, command: &str) -> Result<(), String> {
         );
     }
 
-    #[cfg(unix)]
-    let mut builder = {
-        let mut builder = Command::new("sh");
-        builder.arg("-c").arg(command);
-        builder
-    };
-    #[cfg(windows)]
-    let mut builder = {
-        let mut builder = Command::new("cmd");
-        builder.arg("/C").arg(command);
-        builder
-    };
-
+    let mut builder = crate::platform::process::shell_command(command);
     builder.current_dir(dir);
     let status = crate::console::run_command_status(&mut builder)
         .map_err(|err| format!("Failed to run build command '{}': {}", command, err))?;

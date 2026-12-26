@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(unix)]
+use crate::platform::unix::process::{binary_reachable, is_windows_mount};
+
 // Cmd timeout kills hanging command.
 #[test]
 fn test_cmd_timeout_kills_hanging_command() {

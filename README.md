@@ -123,6 +123,10 @@ src/provider/               xfetch-runtime/1 JSON provider operations
 src/detect.rs               wasm header classification
 src/manifest/               manifest model, sidecar/embedded loading, defaults
 src/policy.rs               capability policy + glob matching
+src/platform/               target-selected facades for fs, host, install, policy, process
+src/platform/shared/        non-Windows shared implementations
+src/platform/unix/          Unix process helpers (PATH probe, WSL mount filter)
+src/platform/windows/       Windows-specific implementations
 src/inspect.rs              runtime-free inspection report
 src/engine.rs               shared wasmtime engine, cache and epoch ticker
 src/host/                   host-call dispatch: http, exec, log

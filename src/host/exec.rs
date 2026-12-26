@@ -90,15 +90,7 @@ fn parse_env(args: &Value, ctx: &HostContext) -> Vec<(String, String)> {
             }
         }
     }
-    #[cfg(windows)]
-    for name in ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "OS"] {
-        let already = env
-            .iter()
-            .any(|(existing, _)| existing.eq_ignore_ascii_case(name));
-        if !already && let Some(value) = std::env::var_os(name) {
-            env.push((name.to_string(), value.to_string_lossy().into_owned()));
-        }
-    }
+    crate::platform::host::seed_env(&mut env);
     env
 }
 

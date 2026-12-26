@@ -6,40 +6,13 @@
 //! that read it. This mirrors the core xfetch subprocess machinery so wasm
 //! host calls time out identically to native addons.
 
+use crate::platform;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Child, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
-
-/// True for WSL-style Windows mounts (`/mnt/c`, `/mnt/d`, ...): execvp stats
-/// every PATH entry when spawning, and stat()ing those 9p/drvfs mounts is
-/// orders of magnitude slower than native directories.
-#[cfg(unix)]
-fn is_windows_mount(dir: &Path) -> bool {
-    let Some(rest) = dir.strip_prefix("/mnt/").ok() else {
-        return false;
-    };
-    matches!(
-        rest.components().next().map(|c| c.as_os_str().to_str()),
-        Some(Some(s)) if s.len() == 1 && s.as_bytes()[0].is_ascii_alphabetic()
-    )
-}
-
-/// Whether `cmd` is reachable through PATH ignoring WSL Windows mounts, the
-/// cheap way: spawn would pay the execvp search cost just to fail. Semantics
-/// match execvp for the remaining entries, so skipping is always safe.
-#[cfg(unix)]
-fn binary_reachable(cmd: &str) -> bool {
-    match std::env::var_os("PATH") {
-        // Let execvp use its own default search when PATH is not set.
-        None => true,
-        Some(path) => std::env::split_paths(&path)
-            .filter(|d| !is_windows_mount(d))
-            .any(|d| d.join(cmd).is_file()),
-    }
-}
 
 /// Runs a command with piped stdout/stderr and a deadline, optionally feeding
 /// `stdin_data`.
@@ -90,11 +63,7 @@ fn run_cmd_env_inner(
     stdin_data: Option<&[u8]>,
     timeout: Option<Duration>,
 ) -> Option<Output> {
-    #[cfg(unix)]
-    if let Some(s) = cmd.to_str()
-        && !s.contains('/')
-        && !binary_reachable(s)
-    {
+    if !platform::process::command_reachable(cmd) {
         return None;
     }
     let mut command = std::process::Command::new(cmd);
@@ -133,7 +102,7 @@ fn run_cmd_env_inner(
                 if let Some(d) = deadline
                     && Instant::now() >= d
                 {
-                    kill_child_tree(&mut child);
+                    platform::process::kill_child_tree(&mut child);
                     let _ = drain_bounded(&out_rx);
                     let _ = drain_bounded(&err_rx);
                     return None;
@@ -141,7 +110,7 @@ fn run_cmd_env_inner(
                 thread::sleep(Duration::from_millis(20));
             }
             Err(_) => {
-                kill_child_tree(&mut child);
+                platform::process::kill_child_tree(&mut child);
                 let _ = drain_bounded(&out_rx);
                 let _ = drain_bounded(&err_rx);
                 return None;
@@ -182,33 +151,6 @@ fn spawn_pipe_reader<R: Read + Send + 'static>(pipe: R) -> Receiver<Vec<u8>> {
 /// `None` when the pipe is still open (no EOF) after the grace period.
 fn drain_bounded(rx: &Receiver<Vec<u8>>) -> Option<Vec<u8>> {
     rx.recv_timeout(READER_GRACE).ok()
-}
-
-/// Kills the child. On Windows the whole descendant tree is terminated first
-/// (`taskkill /T`), since a plain kill would orphan grandchildren that keep
-/// the pipe open. On Unix the direct child is killed.
-fn kill_child_tree(child: &mut Child) {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let taskkill = std::env::var_os("SystemRoot")
-            .map(|root| {
-                std::path::PathBuf::from(root)
-                    .join("System32")
-                    .join("taskkill.exe")
-            })
-            .filter(|path| path.is_file())
-            .unwrap_or_else(|| std::path::PathBuf::from("taskkill"));
-        let _ = std::process::Command::new(taskkill)
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[cfg(test)]
